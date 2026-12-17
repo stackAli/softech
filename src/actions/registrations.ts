@@ -2,6 +2,8 @@
 
 import { getPayload } from "payload";
 import config from "@payload-config";
+import { registrationConfirmationEmail } from "@/emails/registrationConfirmation";
+import { formatDate } from "@/lib/formatDate";
 
 export type RegisterState = {
   status: "idle" | "success" | "error";
@@ -59,5 +61,24 @@ export async function registerForEvent(
     data: { name, email, rollNumber, event: eventId },
   });
 
-  return { status: "success", message: `You're registered for ${event.title}!` };
+  try {
+    await payload.sendEmail({
+      to: email,
+      subject: `You're registered: ${event.title}`,
+      html: registrationConfirmationEmail({
+        name,
+        eventTitle: event.title,
+        eventDate: formatDate(event.date),
+        venue: event.venue,
+        eventUrl: `${process.env.SITE_URL}/events/${event.slug}`,
+      }),
+    });
+  } catch (err) {
+    payload.logger.error({ err }, "Failed to send registration email");
+  }
+
+  return {
+    status: "success",
+    message: `You're registered for ${event.title}! Check your email for confirmation.`,
+  };
 }

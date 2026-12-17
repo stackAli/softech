@@ -1,4 +1,4 @@
-import type { CollectionConfig } from "payload";
+import type { CollectionAfterChangeHook, CollectionConfig } from "payload";
 import { APIError } from "payload";
 import {
   canChangeRoles,
@@ -8,10 +8,52 @@ import {
   hasRole,
   isAdminOrHR,
 } from "../access/roles";
+import { welcomeUserEmail } from "../emails/welcomeUser";
+import { resetPasswordEmail } from "../emails/resetPassword";
+
+const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+
+const sendWelcomeEmail: CollectionAfterChangeHook = async ({ doc, operation, req }) => {
+  if (operation !== "create" || !req.user) {
+    return doc;
+  }
+
+  try {
+    const token = await req.payload.forgotPassword({
+      collection: "users",
+      data: { email: doc.email },
+      disableEmail: true,
+      expiration: SEVEN_DAYS,
+      req,
+    });
+
+    await req.payload.sendEmail({
+      to: doc.email,
+      subject: "Your Society Events account is ready",
+      html: welcomeUserEmail({
+        email: doc.email,
+        role: doc.role,
+        setPasswordUrl: `${process.env.SITE_URL}/reset-password/${token}`,
+      }),
+    });
+  } catch (err) {
+    req.payload.logger.error({ err }, "Failed to send welcome email");
+  }
+
+  return doc;
+};
 
 export const Users: CollectionConfig = {
   slug: "users",
-  auth: true,
+  auth: {
+    forgotPassword: {
+      generateEmailSubject: () => "Reset your Society Events password",
+      generateEmailHTML: (args) =>
+        resetPasswordEmail({
+          resetUrl: `${process.env.SITE_URL}/reset-password/${args?.token}`,
+        }),
+    },
+  },
   admin: {
     useAsTitle: "email",
     defaultColumns: ["email", "role"],
@@ -22,6 +64,9 @@ export const Users: CollectionConfig = {
     create: isAdminOrHR,
     update: canUpdateUsers,
     delete: canDeleteUsers,
+  },
+  hooks: {
+    afterChange: [sendWelcomeEmail],
   },
   fields: [
     {
